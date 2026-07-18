@@ -9,50 +9,103 @@ jobs:
     timeout-minutes: 3600
 
     steps:
+
       - name: Enable RDP
+        shell: pwsh
         run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
-            -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty `
+            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+            -Name "fDenyTSConnections" `
+            -Value 0 `
+            -Force
+
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "UserAuthentication" -Value 0 -Force
+
+          Set-ItemProperty `
+            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+            -Name "UserAuthentication" `
+            -Value 0 `
+            -Force
+
+          Set-Service -Name TermService -StartupType Automatic
+          Start-Service TermService
+
 
       - name: Create RDP User
+        shell: pwsh
         run: |
-          $password = "Tarif0000"
+          $username = "RDP"
+          $password = "P@ssw0rd123!"
+
           $securePass = ConvertTo-SecureString $password -AsPlainText -Force
-          New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
-          Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+
+          New-LocalUser `
+            -Name $username `
+            -Password $securePass `
+            -AccountNeverExpires
+
+          Add-LocalGroupMember `
+            -Group "Administrators" `
+            -Member $username
+
+          echo "RDP_USERNAME=$username" >> $env:GITHUB_ENV
           echo "RDP_PASSWORD=$password" >> $env:GITHUB_ENV
 
+
       - name: Download Ngrok
+        shell: pwsh
         run: |
-          Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
-          Expand-Archive ngrok.zip -DestinationPath $env:USERPROFILE\ngrok
+          Invoke-WebRequest `
+            https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip `
+            -OutFile ngrok.zip
+
+          Expand-Archive `
+            ngrok.zip `
+            -DestinationPath "$env:USERPROFILE\ngrok"
+
 
       - name: Auth Ngrok
+        shell: pwsh
         run: |
           & "$env:USERPROFILE\ngrok\ngrok.exe" config add-authtoken ${{ secrets.NGROK_AUTH }}
 
+
       - name: Start Ngrok TCP Tunnel
+        shell: pwsh
         run: |
-          Start-Process -FilePath "$env:USERPROFILE\ngrok\ngrok.exe" -ArgumentList "tcp 3389" -WindowStyle Hidden
-          Start-Sleep -Seconds 10
-          $tunnel = (Invoke-WebRequest -Uri http://127.0.0.1:4040/api/tunnels).Content | ConvertFrom-Json
-          $public = $tunnel.tunnels.public_url
+          Start-Process `
+            -FilePath "$env:USERPROFILE\ngrok\ngrok.exe" `
+            -ArgumentList "tcp","3389" `
+            -WindowStyle Hidden
+
+          Start-Sleep -Seconds 15
+
+          Get-Process ngrok
+
+          $tunnel = Invoke-WebRequest `
+            -Uri "http://127.0.0.1:4040/api/tunnels"
+
+          $json = $tunnel.Content | ConvertFrom-Json
+
+          $public = $json.tunnels[0].public_url
+
           echo "NGROK_TCP=$public" >> $env:GITHUB_ENV
 
+
       - name: Show RDP Info
+        shell: pwsh
         run: |
-          Write-Host "==============================="
-          Write-Host "Ngrok TCP: $env:NGROK_TCP"
-          Write-Host "Username: RDP"
+          Write-Host "=============================="
+          Write-Host "RDP Address: $env:NGROK_TCP"
+          Write-Host "Username: $env:RDP_USERNAME"
           Write-Host "Password: $env:RDP_PASSWORD"
-          Write-Host "==============================="
+          Write-Host "=============================="
+
 
       - name: Keep Alive
+        shell: pwsh
         run: |
           while ($true) {
-            Write-Host "RDP Active $(Get-Date)"
+            Write-Host "RDP Running: $(Get-Date)"
             Start-Sleep -Seconds 300
           }
