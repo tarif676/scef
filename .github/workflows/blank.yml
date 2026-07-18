@@ -1,111 +1,42 @@
-name: RDP
-
+name: RdpByNTechDz-Admin
 on:
   workflow_dispatch:
-
+    inputs:
+      ngrok_download_url:
+        description: 'Past the ngrok Windows (amd64) ZIP direct download link here'
+        required: true
+        default: 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip'
+ 
 jobs:
-  ngrok-rdp:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 3600
-
     steps:
-
-      - name: Enable RDP
-        shell: pwsh
+      - name: Download and Extract ngrok
         run: |
-          Set-ItemProperty `
-            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
-            -Name "fDenyTSConnections" `
-            -Value 0 `
-            -Force
-
+          Invoke-WebRequest -Uri "${{ github.event.inputs.ngrok_download_url }}" -OutFile ngrok.zip
+          Expand-Archive ngrok.zip
+ 
+      - name: Authenticate ngrok
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+        run: .\ngrok\ngrok.exe authtoken $Env:NGROK_AUTH
+ 
+      - name: Configure RDP and Create Admin User
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-
-          Set-ItemProperty `
-            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "UserAuthentication" `
-            -Value 0 `
-            -Force
-
-          Set-Service -Name TermService -StartupType Automatic
-          Start-Service TermService
-
-
-      - name: Create RDP User
-        shell: pwsh
+          New-LocalUser "NTechDz" -Password (ConvertTo-SecureString -AsPlainText "W1nd0ws-P4ssw0rd-2025!" -Force) -FullName "NTechDz User"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "NTechDz"
+          Add-LocalGroupMember -Group "Administrators" -Member "NTechDz"
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 1
+ 
+      - name: Start RDP Tunnel
         run: |
-          $username = "RDP"
-          $password = "P@ssw0rd123!"
-
-          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
-
-          New-LocalUser `
-            -Name $username `
-            -Password $securePass `
-            -AccountNeverExpires
-
-          Add-LocalGroupMember `
-            -Group "Administrators" `
-            -Member $username
-
-          echo "RDP_USERNAME=$username" >> $env:GITHUB_ENV
-          echo "RDP_PASSWORD=$password" >> $env:GITHUB_ENV
-
-
-      - name: Download Ngrok
-        shell: pwsh
-        run: |
-          Invoke-WebRequest `
-            https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip `
-            -OutFile ngrok.zip
-
-          Expand-Archive `
-            ngrok.zip `
-            -DestinationPath "$env:USERPROFILE\ngrok"
-
-
-      - name: Auth Ngrok
-        shell: pwsh
-        run: |
-          & "$env:USERPROFILE\ngrok\ngrok.exe" config add-authtoken ${{ secrets.NGROK_AUTH }}
-
-
-      - name: Start Ngrok TCP Tunnel
-        shell: pwsh
-        run: |
-          Start-Process `
-            -FilePath "$env:USERPROFILE\ngrok\ngrok.exe" `
-            -ArgumentList "tcp","3389" `
-            -WindowStyle Hidden
-
-          Start-Sleep -Seconds 15
-
-          Get-Process ngrok
-
-          $tunnel = Invoke-WebRequest `
-            -Uri "http://127.0.0.1:4040/api/tunnels"
-
-          $json = $tunnel.Content | ConvertFrom-Json
-
-          $public = $json.tunnels[0].public_url
-
-          echo "NGROK_TCP=$public" >> $env:GITHUB_ENV
-
-
-      - name: Show RDP Info
-        shell: pwsh
-        run: |
-          Write-Host "=============================="
-          Write-Host "RDP Address: $env:NGROK_TCP"
-          Write-Host "Username: $env:RDP_USERNAME"
-          Write-Host "Password: $env:RDP_PASSWORD"
-          Write-Host "=============================="
-
-
-      - name: Keep Alive
-        shell: pwsh
-        run: |
-          while ($true) {
-            Write-Host "RDP Running: $(Get-Date)"
-            Start-Sleep -Seconds 300
-          }
+          Write-Host "======================================================================"
+          Write-Host "            RDP Connection Details - NTechDz Channel"
+          Write-Host "======================================================================"
+          Write-Host "Username:    NTechDz (Administrator)"
+          Write-Host "Password:    W1nd0ws-P4ssw0rd-2025!"
+          Write-Host "Please find the RDP Address in the ngrok logs below."
+          Write-Host "======================================================================"
+          .\ngrok\ngrok.exe tcp 3389 --log=stdout
