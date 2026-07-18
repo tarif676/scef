@@ -36,18 +36,27 @@ jobs:
 
       - name: Start Ngrok TCP Tunnel
         run: |
-          # ১. ব্যাকগ্রাউন্ডে Ngrok স্টার্ট করা
-          Start-Process -FilePath "$env:USERPROFILE\ngrok\ngrok.exe" -ArgumentList "tcp 3389" -WindowStyle Hidden
+          # ১. Ngrok এর লগ দেখার জন্য একটি ফাইল তৈরি করে ব্যাকগ্রাউন্ডে রান করা
+          $logPath = "$env:USERPROFILE\ngrok\ngrok.log"
+          Start-Process -FilePath "$env:USERPROFILE\ngrok\ngrok.exe" -ArgumentList "tcp 3389 --log=$logPath" -WindowStyle Hidden
           
-          # ২. Ngrok API পুরোপুরি রেডি হওয়ার জন্য ১০ সেকেন্ড অপেক্ষা করা
-          Start-Sleep -Seconds 10
+          # ২. একটু বেশি সময় (১৫ সেকেন্ড) অপেক্ষা করা
+          Start-Sleep -Seconds 15
           
-          # ৩. API থেকে টানেলের ডাটা নিয়ে আসা (সঠিক পার্সিং সহ)
-          $tunnel = (Invoke-WebRequest -Uri "http://127.0.0.1:4040/api/tunnels" -UseBasicParsing).Content | ConvertFrom-Json
-          $public = $tunnel.tunnels[0].public_url
-          
-          # ৪. প্রাপ্ত URL-টি GitHub Environment ভ্যারিয়েবলে সেভ করা
-          echo "NGROK_TCP=$public" >> $env:GITHUB_ENV
+          # ৩. Ngrok ঠিকঠাক চলছে কিনা তা চেক করা এবং টানেল ডাটা আনা
+          try {
+              $tunnel = (Invoke-WebRequest -Uri "http://127.0.0.1:4040/api/tunnels" -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json
+              $public = $tunnel.tunnels[0].public_url
+              echo "NGROK_TCP=$public" >> $env:GITHUB_ENV
+          } catch {
+              Write-Error "Ngrok API কানেক্ট করা যায়নি। আসল সমস্যা দেখতে নিচের লগটি পড়ুন:"
+              if (Test-Path $logPath) {
+                  Get-Content $logPath -Tail 20
+              } else {
+                  Write-Host "কোনো লগ ফাইল তৈরি হয়নি। Ngrok রানই করেনি।"
+              }
+              exit 1
+          }
 
       - name: Show RDP Info
         run: |
