@@ -1,42 +1,65 @@
-name: RdpByNTechDz-Admin
+name: RDP
+
 on:
   workflow_dispatch:
-    inputs:
-      ngrok_download_url:
-        description: 'Past the ngrok Windows (amd64) ZIP direct download link here'
-        required: true
-        default: 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip'
- 
+
 jobs:
-  build:
+  ngrok-rdp:
     runs-on: windows-latest
+    timeout-minutes: 3600
+
     steps:
-      - name: Download and Extract ngrok
+      - name: Enable RDP
         run: |
-          Invoke-WebRequest -Uri "${{ github.event.inputs.ngrok_download_url }}" -OutFile ngrok.zip
-          Expand-Archive ngrok.zip
- 
-      - name: Authenticate ngrok
-        env:
-          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
-        run: .\ngrok\ngrok.exe authtoken $Env:NGROK_AUTH
- 
-      - name: Configure RDP and Create Admin User
-        run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+            -Name "fDenyTSConnections" -Value 0 -Force
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          New-LocalUser "NTechDz" -Password (ConvertTo-SecureString -AsPlainText "W1nd0ws-P4ssw0rd-2025!" -Force) -FullName "NTechDz User"
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "NTechDz"
-          Add-LocalGroupMember -Group "Administrators" -Member "NTechDz"
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 1
- 
-      - name: Start RDP Tunnel
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+            -Name "UserAuthentication" -Value 0 -Force
+
+      - name: Create RDP User
         run: |
-          Write-Host "======================================================================"
-          Write-Host "            RDP Connection Details - NTechDz Channel"
-          Write-Host "======================================================================"
-          Write-Host "Username:    NTechDz (Administrator)"
-          Write-Host "Password:    W1nd0ws-P4ssw0rd-2025!"
-          Write-Host "Please find the RDP Address in the ngrok logs below."
-          Write-Host "======================================================================"
-          .\ngrok\ngrok.exe tcp 3389 --log=stdout
+          $password = "P@ssw0rd123!"
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+          echo "RDP_PASSWORD=$password" >> $env:GITHUB_ENV
+
+      - name: Download Ngrok
+        run: |
+          Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+          Expand-Archive ngrok.zip -DestinationPath $env:USERPROFILE\ngrok
+
+      - name: Auth Ngrok
+        run: |
+          & "$env:USERPROFILE\ngrok\ngrok.exe" config add-authtoken ${{ secrets.NGROK_AUTH }}
+
+      - name: Start Ngrok TCP Tunnel
+        run: |
+          # ১. ব্যাকগ্রাউন্ডে Ngrok স্টার্ট করা
+          Start-Process -FilePath "$env:USERPROFILE\ngrok\ngrok.exe" -ArgumentList "tcp 3389" -WindowStyle Hidden
+          
+          # ২. Ngrok API পুরোপুরি রেডি হওয়ার জন্য ১০ সেকেন্ড অপেক্ষা করা
+          Start-Sleep -Seconds 10
+          
+          # ৩. API থেকে টানেলের ডাটা নিয়ে আসা (সঠিক পার্সিং সহ)
+          $tunnel = (Invoke-WebRequest -Uri "http://127.0.0.1:4040/api/tunnels" -UseBasicParsing).Content | ConvertFrom-Json
+          $public = $tunnel.tunnels[0].public_url
+          
+          # ৪. প্রাপ্ত URL-টি GitHub Environment ভ্যারিয়েবলে সেভ করা
+          echo "NGROK_TCP=$public" >> $env:GITHUB_ENV
+
+      - name: Show RDP Info
+        run: |
+          Write-Host "==============================="
+          Write-Host "Ngrok TCP: $env:NGROK_TCP"
+          Write-Host "Username: RDP"
+          Write-Host "Password: $env:RDP_PASSWORD"
+          Write-Host "==============================="
+
+      - name: Keep Alive
+        run: |
+          while ($true) {
+            Write-Host "RDP Active $(Get-Date)"
+            Start-Sleep -Seconds 300
+          }
